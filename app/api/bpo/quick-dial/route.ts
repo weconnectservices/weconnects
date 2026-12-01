@@ -7,13 +7,13 @@ import { db } from "@/lib/database";
 import { requireApprovedBpo } from "@/lib/bpo-session";
 import { ADMIN_SESSION_COOKIE, readSession } from "@/lib/session";
 import { decryptCredential } from "@/app/api/admin/credentials/route";
+import { normalizeE164Number } from "@/lib/phone-number";
 
 export const runtime = "nodejs";
 
 const callIdSchema = z.string().uuid();
-const e164Schema = z.string().trim().refine(value => /^\+[1-9]\d{6,14}$/.test(value.replace(/[\s()-]/g, "")), "Enter a complete phone number with country code, for example +14155550123.");
+const e164Schema = z.string().trim().refine(value => Boolean(normalizeE164Number(value)), "Enter a valid phone number with country code, for example +14155550123.");
 const updateStatuses = ["INITIATED", "RINGING", "ANSWERED", "COMPLETED", "FAILED"] as const;
-const quickDialDestinations = ["US", "CA", "GB", "PK", "AE", "SA", "QA", "KW", "IR", "IQ", "FR", "RU"] as const;
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -38,9 +38,7 @@ async function requireQuickDialPrincipal(request: Request): Promise<QuickDialPri
 }
 
 function e164(value: unknown) {
-  const cleaned = String(value || "").trim().replace(/[\s()-]/g, "");
-  const normalized = cleaned.startsWith("+") ? cleaned : `+${cleaned}`;
-  return /^\+[1-9]\d{6,14}$/.test(normalized) ? normalized : "";
+  return normalizeE164Number(value);
 }
 
 function providerError(body: unknown, fallback: string) {
@@ -146,18 +144,6 @@ async function quickDialConfig(accountId: string, portal: QuickDialPrincipal["po
     ? undefined
     : profileResponse.data;
   if (!profile) throw new Error("The Quick Dial outbound voice profile is unavailable.");
-  const currentDestinations = Array.isArray(profile.whitelisted_destinations)
-    ? profile.whitelisted_destinations.filter((value): value is string => typeof value === "string")
-    : [];
-  const missingDestinations = quickDialDestinations.filter(country => !currentDestinations.includes(country));
-  if (missingDestinations.length) {
-    await telnyx(`/outbound_voice_profiles/${encodeURIComponent(outboundVoiceProfileId)}`, apiKey, {
-      method: "PATCH",
-      body: JSON.stringify({
-        whitelisted_destinations: [...new Set([...currentDestinations, ...quickDialDestinations])],
-      }),
-    });
-  }
   return { apiKey, connectionId, callerNumber };
 }
 

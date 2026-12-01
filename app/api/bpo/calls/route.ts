@@ -3,7 +3,7 @@ import { z } from "zod";
 import { bpoEntitlements, bpoLeadUsage } from "@/lib/bpo-entitlements";
 import { db } from "@/lib/database";
 import { requireApprovedBpo } from "@/lib/bpo-session";
-import { CallStartError, startAgentCall } from "@/lib/call-start";
+import { CallStartError, normalizeE164Number, startAgentCall } from "@/lib/call-start";
 import { agentCallCommand, agentCallDetail, saveAgentCallNotes } from "@/lib/agent-call-detail";
 import { decryptCredential } from "@/app/api/admin/credentials/route";
 
@@ -18,12 +18,6 @@ type Mode = "MANUAL" | "AUTO";
 type AutoSettings = { isEnabled: boolean; startTime: string; endTime: string; maxCallDurationMinutes: number };
 
 function number(value: unknown) { return Number(value || 0); }
-function e164(input: unknown) {
-  const cleaned = String(input || "").trim().replace(/[\s()-]/g, "");
-  let normalized = cleaned.startsWith("+") ? cleaned : `+${cleaned}`;
-  normalized = normalized.replace(/^\+9292(\d{10})$/, "+92$1");
-  return /^\+[1-9]\d{6,14}$/.test(normalized) ? normalized : "";
-}
 function customerValue(row: unknown[], headers: string[], names: string[]) {
   const index = headers.findIndex(header => names.some(name => String(header).toLowerCase().replace(/[^a-z]/g, "").includes(name)));
   return index >= 0 ? String(row[index] ?? "").trim() : "";
@@ -80,6 +74,7 @@ async function dialingAgents(bpoId: string, mode: Mode, usage: Awaited<ReturnTyp
       COALESCE(NULLIF(tc.config->>'outboundNumber',''),NULLIF(tc.config->>'outbound_number',''),NULLIF(tc.config->>'phoneNumber',''), '') outbound_number,
       EXISTS(SELECT 1 FROM agent_credentials x WHERE x.agent_id=a.id AND x.provider='TELNYX') has_telnyx,
       EXISTS(SELECT 1 FROM agent_credentials x WHERE x.agent_id=a.id AND x.provider='GROQ') has_knowledge,
+      EXISTS(SELECT 1 FROM agent_calls pc WHERE pc.agent_id=a.id AND pc.provider_error_code='10010' AND pc.created_at>=tc.updated_at) telnyx_configuration_blocked,
       (SELECT c.id FROM agent_calls c WHERE c.agent_id=a.id AND c.status IN ('INITIATED','RINGING','ANSWERED') ORDER BY c.created_at DESC LIMIT 1) live_call_id,
       (SELECT c.status FROM agent_calls c WHERE c.agent_id=a.id AND c.status IN ('INITIATED','RINGING','ANSWERED') ORDER BY c.created_at DESC LIMIT 1) live_call_status,
       (SELECT COUNT(*)::int FROM agent_calls c WHERE c.agent_id=a.id AND c.call_type='LEAD') calls_made
@@ -94,15 +89,16 @@ async function dialingAgents(bpoId: string, mode: Mode, usage: Awaited<ReturnTyp
   return result.rows.map(row => {
     const headers = Array.isArray(row.lead_headers) ? row.lead_headers.map(String) : [];
     const rows: unknown[][] = Array.isArray(row.lead_rows) ? row.lead_rows.filter(Array.isArray) as unknown[][] : [];
-    const nextCustomer = rows.map(values => ({ name: customerValue(values, headers, ["name", "fullname", "client", "customer"]), number: e164(customerValue(values, headers, ["phone", "mobile", "telephone", "number"])) })).find(customer => customer.number && !unavailableNumbers.has(customer.number));
+    const nextCustomer = rows.map(values => ({ name: customerValue(values, headers, ["name", "fullname", "client", "customer"]), number: normalizeE164Number(customerValue(values, headers, ["phone", "mobile", "telephone", "number"])) })).find(customer => customer.number && !unavailableNumbers.has(customer.number));
     const quotaReason = !usage.limits.calls || !usage.remaining.calls ? "Your purchased call allowance has been reached."
       : !usage.limits.minutes || !usage.remaining.minutes ? "Your purchased minute allowance has been reached." : "";
     const blockedReason = row.live_call_id ? "This agent already has a live call."
       : quotaReason ? quotaReason
       : !row.is_active || row.status !== "APPROVED" ? "Activate this agent first."
       : row.voice_status !== "ACTIVE" || !row.voice_workspace_active ? "The assigned voice is inactive."
+      : row.telnyx_configuration_blocked ? "Telnyx has blocked this destination country (D13/10010). Ask an administrator to authorize it in the Outbound Voice Profile."
       : !row.has_telnyx || !row.has_knowledge || !String(row.script_text || "").trim() ? "AI credentials and an agent script are required."
-      : !e164(row.outbound_number) ? "A valid VoIP outbound number is required."
+      : !normalizeE164Number(row.outbound_number) ? "A valid VoIP outbound number is required."
       : !nextCustomer ? "No eligible customer remains in this customer sheet."
       : "";
     return { id: row.id, name: row.name, avatar_url: row.avatar_url, dialing_mode: row.dialing_mode, customer_sheet_name: row.customer_sheet_name, script_name: row.script_name, calls_made: number(row.calls_made), live_call: row.live_call_id ? { id: row.live_call_id, status: row.live_call_status } : null, next_customer: nextCustomer ? { name: nextCustomer.name || "Unnamed customer", number: nextCustomer.number } : null, ready: !blockedReason, blocked_reason: blockedReason };

@@ -5,20 +5,16 @@ import { z } from "zod";
 import { db } from "@/lib/database";
 import { ADMIN_SESSION_COOKIE, readSession } from "@/lib/session";
 import { decryptCredential } from "@/app/api/admin/credentials/route";
+import { normalizeE164Number } from "@/lib/phone-number";
 
 export const runtime = "nodejs";
 const actions = z.discriminatedUnion("action", [z.object({ action: z.literal("start-all") }), z.object({ action: z.literal("start-agent"), agentId: z.string().min(1) }), z.object({ action: z.literal("hangup"), id: z.string().uuid() }), z.object({ action: z.literal("hangup-all") }), z.object({ action: z.enum(["record-start", "record-stop", "hold", "resume"]), id: z.string().uuid() })]);
 
 async function admin() { const session = await readSession((await cookies()).get(ADMIN_SESSION_COOKIE)?.value); return session?.role === "ADMIN" ? session : null; }
 function value(row: string[], headers: string[], names: string[]) { const index = headers.findIndex(header => names.some(name => header.toLowerCase().replace(/[^a-z]/g, "").includes(name))); return index >= 0 ? String(row[index] ?? "").trim() : ""; }
-function e164(number: string) {
-  const cleaned = String(number ?? "").trim().replace(/[\s()-]/g, "");
-  const normalized = cleaned.startsWith("+") ? cleaned : `+${cleaned}`;
-  return /^\+[1-9]\d{6,14}$/.test(normalized) ? normalized : "";
-}
 function nextUncalledLead(rows: string[][], headers: string[], claimedNumbers: Set<string>) {
   return rows.find(row => {
-    const number = e164(value(row, headers, ["phone", "mobile", "telephone", "number"]));
+    const number = normalizeE164Number(value(row, headers, ["phone", "mobile", "telephone", "number"]));
     return number && !claimedNumbers.has(number);
   });
 }
@@ -42,7 +38,7 @@ export async function GET(request: Request) {
     const assistantCall = await client.query("SELECT id,telnyx_ai_conversation_id FROM agent_calls c WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM bpo_created_agents b WHERE b.agent_id=c.agent_id) LIMIT 1", [requestedId]);
     if (assistantCall.rows[0]) { result.rows[0].telnyx_ai_conversation_id = assistantCall.rows[0].telnyx_ai_conversation_id; await syncLiveAssistantTranscript(result.rows[0], client); }
   }
-  const claimedNumbers = new Set(claims.rows.map(row => e164(String(row.lead_number || ""))).filter(Boolean));
+  const claimedNumbers = new Set(claims.rows.map(row => normalizeE164Number(String(row.lead_number || ""))).filter(Boolean));
   const readyAgents = ready.rows.map(agent => {
     const headers = Array.isArray(agent.lead_headers) ? (agent.lead_headers as string[]) : [];
     const rows = Array.isArray(agent.lead_rows) ? (agent.lead_rows as string[][]) : [];
@@ -55,13 +51,13 @@ export async function GET(request: Request) {
       groq_credential: agent.groq_credential,
       outbound_number: agent.outbound_number,
       lead_name: lead ? value(lead, headers, ["name", "fullname", "client"]) : "",
-      lead_number: lead ? e164(value(lead, headers, ["phone", "mobile", "telephone", "number"])) : "",
+      lead_number: lead ? normalizeE164Number(value(lead, headers, ["phone", "mobile", "telephone", "number"])) : "",
       dialed_calls: Number(agent.dialed_calls || 0),
       status: agent.status,
       is_running: false
     };
   });
-  const allAgents = roster.rows.map(agent => { const headers = Array.isArray(agent.lead_headers) ? (agent.lead_headers as string[]) : []; const rows = Array.isArray(agent.lead_rows) ? (agent.lead_rows as string[][]) : []; const lead = nextUncalledLead(rows, headers, claimedNumbers); const telnyx = String(agent.telnyx_credential || "Telnyx"); const groq = String(agent.groq_credential || "Optional"); const leadNumber = lead ? e164(value(lead, headers, ["phone", "mobile", "telephone", "number"])) : ""; const hasTelnyx = Boolean(agent.telnyx_credential && agent.telnyx_credential !== "Telnyx"); return { id: agent.id, name: agent.name, avatar_url: agent.avatar_url, telnyx_credential: telnyx, groq_credential: groq, outbound_number: String(agent.outbound_number || ""), lead_name: lead ? value(lead, headers, ["name", "fullname", "client"]) : "", lead_number: leadNumber, dialed_calls: Number(agent.dialed_calls || 0), status: String(agent.status || "PENDING"), is_running: Boolean(agent.is_running), is_ready: Boolean(agent.status === "APPROVED" && !agent.is_running && agent.outbound_number && leadNumber && hasTelnyx) }; });
+  const allAgents = roster.rows.map(agent => { const headers = Array.isArray(agent.lead_headers) ? (agent.lead_headers as string[]) : []; const rows = Array.isArray(agent.lead_rows) ? (agent.lead_rows as string[][]) : []; const lead = nextUncalledLead(rows, headers, claimedNumbers); const telnyx = String(agent.telnyx_credential || "Telnyx"); const groq = String(agent.groq_credential || "Optional"); const leadNumber = lead ? normalizeE164Number(value(lead, headers, ["phone", "mobile", "telephone", "number"])) : ""; const hasTelnyx = Boolean(agent.telnyx_credential && agent.telnyx_credential !== "Telnyx"); return { id: agent.id, name: agent.name, avatar_url: agent.avatar_url, telnyx_credential: telnyx, groq_credential: groq, outbound_number: String(agent.outbound_number || ""), lead_name: lead ? value(lead, headers, ["name", "fullname", "client"]) : "", lead_number: leadNumber, dialed_calls: Number(agent.dialed_calls || 0), status: String(agent.status || "PENDING"), is_running: Boolean(agent.is_running), is_ready: Boolean(agent.status === "APPROVED" && !agent.is_running && agent.outbound_number && leadNumber && hasTelnyx) }; });
   return Response.json({ calls: result.rows, readyAgents, allAgents, metrics: metrics.rows[0] ?? { calls_today: 0, completed: 0 } });
 }
 

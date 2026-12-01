@@ -94,6 +94,10 @@ Configure the application to deliver the call lifecycle, recording, transcriptio
 
 In AI Credentials, assign the required Telnyx and Groq credentials to each calling agent. Telnyx credentials used for campaign calls require a valid Call Control Application ID and outbound number.
 
+The destination country must also be authorized in the Outbound Voice Profile assigned to the relevant Telnyx connection. For UAE destinations, an account administrator must open that profile in Telnyx Mission Control, add `AE` to **Whitelisted Destinations**, and save it. The application does not change this provider permission. If the profile is unavailable or editing is blocked, the Telnyx account owner must complete any requested account verification or ask Telnyx Support to enable international calling. After the provider-side change, re-save the assigned Telnyx credential in AI Credentials to clear a D13/10010 safety block.
+
+Campaign calls use the assigned Call Control Application; Quick Dial uses a separate credential-based SIP connection and its own outbound voice profile. Confirm the profile attached to the connection for the calling feature in use.
+
 ## Quality checks
 
 ```bash

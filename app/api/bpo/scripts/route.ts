@@ -7,6 +7,7 @@ import { backfillBpoRecordingSizes, getBpoStorageSummary } from "@/lib/bpo-stora
 import { sendMail } from "@/lib/email";
 import { bpoFilesUploadedEmail } from "@/lib/email-templates";
 import { extractPdfText } from "@/lib/pdf-text";
+import { readLeadRows } from "@/lib/lead-sheet";
 
 export const runtime = "nodejs";
 const MAX_SIZE = 5 * 1024 * 1024;
@@ -17,7 +18,7 @@ function csv(text: string) {
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const delimiter = lines[0]?.includes("\t") ? "\t" : ",";
   const parseLine = (line: string) => line.split(delimiter).map(value => value.trim().replace(/^"|"$/g, ""));
-  return { headers: parseLine(lines[0] || "Lead"), rows: lines.slice(1, 1001).map(parseLine) };
+  return { headers: parseLine(lines[0] || "Lead"), rows: readLeadRows(lines.map(parseLine), cell) };
 }
 
 async function parse(file: File, script = false) {
@@ -30,7 +31,7 @@ async function parse(file: File, script = false) {
     return {
       text: values.map(row => row.map(cell).join(" | ")).join("\n"),
       headers: (values[0] || []).map(cell),
-      rows: values.slice(1, 1001).map(row => row.map(cell)),
+      rows: readLeadRows(values, cell),
     };
   }
   if (name.endsWith(".docx")) {

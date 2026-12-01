@@ -3,20 +3,10 @@ import type { PoolClient } from "pg";
 import { bpoEntitlements, bpoLeadUsage } from "@/lib/bpo-entitlements";
 import { db } from "@/lib/database";
 import { decryptCredential } from "@/app/api/admin/credentials/route";
+import { maskE164Number, normalizeE164Number } from "@/lib/phone-number";
 
 function value(row: string[], headers: string[], names: string[]) { const index = headers.findIndex(header => names.some(name => header.toLowerCase().replace(/[^a-z]/g, "").includes(name))); return index >= 0 ? String(row[index] ?? "").trim() : ""; }
-function e164(number: string) {
-  const cleaned = String(number ?? "").trim().replace(/[^\d+]/g, "");
-  let normalized = cleaned.startsWith("00") ? `+${cleaned.slice(2)}` : cleaned.startsWith("+") ? cleaned : `+${cleaned}`;
-  // Lead sheets used by Pakistani BPOs commonly contain national mobile
-  // numbers (03xxxxxxxxx). Telnyx requires E.164, so convert that form rather
-  // than silently skipping the customer.
-  normalized = normalized.replace(/^\+0(3\d{9})$/, "+92$1");
-  // Spreadsheet exports often prepend Pakistan's 92 country code to a value
-  // that already begins with 92. Repair that unambiguous overlength form.
-  normalized = normalized.replace(/^\+9292(\d{10})$/, "+92$1");
-  return /^\+[1-9]\d{6,14}$/.test(normalized) ? normalized : "";
-}
+export { normalizeE164Number } from "@/lib/phone-number";
 async function telnyxGet(url: string, key: string) { const result = await fetch(`https://api.telnyx.com/v2${url}`, { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(10000) }); const json = await result.json().catch(() => ({})); if (!result.ok) throw new Error(json?.errors?.[0]?.detail || json?.errors?.[0]?.title || `Telnyx request failed (${result.status}).`); return json; }
 export async function syncLiveAssistantTranscript(call: { id: string; telnyx_ai_conversation_id?: string; transcript?: string; conversation_history?: unknown[] }, client: Pick<PoolClient, "query">) { if (!call.telnyx_ai_conversation_id) return; try { const credential = await client.query("SELECT t.secret_ciphertext FROM agent_calls c JOIN agent_credentials ac ON ac.agent_id=c.agent_id AND ac.provider='TELNYX' JOIN ai_credentials t ON t.id=ac.credential_id WHERE c.id=$1 LIMIT 1", [call.id]); const secret = credential.rows[0]?.secret_ciphertext; if (!secret) return; const data = await telnyxGet(`/ai/conversations/${encodeURIComponent(call.telnyx_ai_conversation_id)}/messages`, decryptCredential(secret)); const turns = (Array.isArray(data?.data) ? data.data : []).filter((item: { role?: unknown; text?: unknown; content?: unknown }) => (item.role === "assistant" || item.role === "user") && typeof (item.text ?? item.content) === "string").map((item: { role: "assistant"|"user"; text?: string; content?: string }) => ({ role: item.role, content: String(item.text ?? item.content).slice(0, 4000), at: new Date().toISOString() })); if (!turns.length) return; const transcript = turns.map((turn: { role: string; content: string }) => `${turn.role === "assistant" ? "AGENT" : "CLIENT"}: ${turn.content}`).join("\n"); await client.query("UPDATE agent_calls SET conversation_history=$1::jsonb,transcript=$2,updated_at=NOW() WHERE id=$3", [JSON.stringify(turns), transcript, call.id]); call.conversation_history=turns; call.transcript=transcript; } catch (error) { console.error("Live assistant transcript sync failed", error); } }
 async function connectionIdFor(agent: { config: { connectionId?: string }; secret_ciphertext: string; credential_id: string }, client: Pick<PoolClient, "query">) {
@@ -79,24 +69,30 @@ export async function startAgentCall(agentId: string, options: BpoCallOptions = 
     }
     const active = await client.query("SELECT id FROM agent_calls WHERE agent_id=$1 AND status IN ('INITIATED','RINGING','ANSWERED') LIMIT 1", [agentId]);
     if (active.rowCount) throw new CallStartError("This agent already has a live or starting call. End it before starting another.");
-    const found = await client.query(`SELECT a.name,a.daily_call_limit,s.lead_headers,s.lead_rows,s.script_text,c.id credential_id,c.secret_ciphertext,c.config
+    const found = await client.query(`SELECT a.name,a.daily_call_limit,s.lead_headers,s.lead_rows,s.script_text,c.id credential_id,c.secret_ciphertext,c.config,c.updated_at credential_updated_at
       FROM agents a JOIN LATERAL (SELECT lead_headers,lead_rows,script_text FROM script_assignments WHERE agent_id=a.id ORDER BY created_at DESC LIMIT 1) s ON TRUE
       JOIN agent_credentials ac ON ac.agent_id=a.id AND ac.provider='TELNYX' JOIN ai_credentials c ON c.id=ac.credential_id
       JOIN agent_credentials gac ON gac.agent_id=a.id AND gac.provider='GROQ' JOIN ai_credentials g ON g.id=gac.credential_id
       WHERE a.id=$1 AND a.role='AGENT' AND a.status='APPROVED'`, [agentId]);
     const agent = found.rows[0];
     if (!agent || !String(agent.script_text || "").trim()) throw new CallStartError("Approval, AI credentials, lead sheet and script are required.", 400);
+    const configurationBlock = await client.query(`SELECT 1 FROM agent_calls
+      WHERE agent_id=$1 AND provider_error_code='10010' AND created_at >= $2 LIMIT 1`,
+    [agentId, agent.credential_updated_at]);
+    if (configurationBlock.rowCount) {
+      throw new CallStartError("Outbound calls are paused because Telnyx rejected the destination country (D13/10010). Ask a Telnyx administrator to authorize the destination in the assigned Outbound Voice Profile, then re-save the Telnyx credential to clear this safety block.", 409);
+    }
     const today = await client.query("SELECT COUNT(*)::int total FROM agent_calls WHERE agent_id=$1 AND created_at >= date_trunc('day',NOW())", [agentId]);
     if (today.rows[0].total >= agent.daily_call_limit) throw new CallStartError("Daily call limit reached.", 409);
     const config = agent.config as { connectionId?: string; outboundNumber?: string };
-    const from = e164(config.outboundNumber || "");
+    const from = normalizeE164Number(config.outboundNumber || "");
     if (!from) throw new CallStartError("A valid assigned outbound number is required.", 400);
     const headers = Array.isArray(agent.lead_headers) ? agent.lead_headers as string[] : [];
     const rows = Array.isArray(agent.lead_rows) ? agent.lead_rows as string[][] : [];
     let lead: string[] | undefined;
     let to = "";
     for (const row of rows) {
-      const number = e164(value(row, headers, ["phone", "mobile", "telephone", "number"]));
+      const number = normalizeE164Number(value(row, headers, ["phone", "mobile", "telephone", "number"]));
       if (!number) continue;
       const suppressed = await client.query("SELECT 1 FROM do_not_call WHERE phone_number=$1", [number]);
       if (suppressed.rowCount) continue;
@@ -128,6 +124,7 @@ export async function startAgentCall(agentId: string, options: BpoCallOptions = 
       signal: AbortSignal.timeout(30000),
     });
   } catch {
+    console.warn("Telnyx outbound call submission timed out", { destination: maskE164Number(reserved.to), category: "uncertain_submission" });
     await pool.query("UPDATE agent_calls SET failure_reason=$1,updated_at=NOW() WHERE id=$2", ["Provider response uncertain. Awaiting call events; another call is blocked.",id]);
     throw new CallStartError("Call submission is still being confirmed. Another call is blocked until its status is resolved.", 503);
   }
@@ -137,12 +134,23 @@ export async function startAgentCall(agentId: string, options: BpoCallOptions = 
   };
   if (!response.ok) {
     const providerError = responseBody.errors?.[0];
-    const providerDetail = providerError?.detail || providerError?.title || `HTTP ${response.status}`;
-    const providerCode = providerError?.code ? ` (${providerError.code})` : "";
-    const failureReason = `Provider rejected the call: ${providerDetail}${providerCode}`;
+    const providerFields = [providerError?.code, providerError?.title, providerError?.detail].filter(Boolean).map(String);
+    const destinationCountryDenied = response.status === 403 && providerFields.some(field => /\b(?:D13|10010)\b/i.test(field));
+    const providerCode = destinationCountryDenied
+      ? "10010"
+      : /^[A-Za-z0-9_-]{1,30}$/.test(String(providerError?.code || "")) ? String(providerError?.code) : "";
+    const failureReason = destinationCountryDenied
+      ? "Telnyx rejected this destination because its country is not allowed in the assigned Outbound Voice Profile (D13/10010). Ask a Telnyx administrator to authorize the country; automatic retries are paused."
+      : `Telnyx rejected the outbound call (HTTP ${response.status}${providerCode ? `, code ${providerCode}` : ""}).`;
+    console.warn("Telnyx outbound call rejected", {
+      httpStatus: response.status,
+      providerCode: providerCode || "unknown",
+      category: destinationCountryDenied ? "destination_country_not_allowed" : "provider_rejection",
+      destination: maskE164Number(reserved.to),
+    });
     // Only an explicit client rejection guarantees no call was placed.
     if (response.status >= 400 && response.status < 500) {
-      await pool.query("UPDATE agent_calls SET status='FAILED',ended_at=NOW(),failure_reason=$1,updated_at=NOW() WHERE id=$2 AND status='INITIATED' AND telnyx_call_control_id IS NULL", [failureReason,id]);
+      await pool.query("UPDATE agent_calls SET status='FAILED',ended_at=NOW(),failure_reason=$1,provider_error_code=$2,updated_at=NOW() WHERE id=$3 AND status='INITIATED' AND telnyx_call_control_id IS NULL", [failureReason, destinationCountryDenied ? "10010" : "", id]);
       await pool.query("DELETE FROM lead_claims WHERE call_id=$1 AND EXISTS (SELECT 1 FROM agent_calls WHERE id=$1 AND status='FAILED')", [id]);
     } else {
       await pool.query("UPDATE agent_calls SET failure_reason=$1,updated_at=NOW() WHERE id=$2", ["Provider response uncertain. Awaiting call events.",id]);
