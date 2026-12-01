@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "target": "ES2022", "module": "CommonJS", "moduleResolution": "Node", "outDir": "../dist-scraper", "rootDir": "..", "esModuleInterop": true, "strict": true, "skipLibCheck": true },
+  "include": ["server.ts", "../lib/universal-extractor.ts", "../lib/scraper-groq.ts", "../lib/scraper-service-auth.ts"]
+}

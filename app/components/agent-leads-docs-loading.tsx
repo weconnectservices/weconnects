@@ -1,0 +1,4 @@
+"use client";
+import {useEffect,useState} from "react";
+import {AgentLeadsDocs} from "./agent-leads-docs";
+export function AgentLeadsDocsLoading(){const [ready,setReady]=useState(false);useEffect(()=>{const t=window.setTimeout(()=>setReady(true),250);return()=>window.clearTimeout(t)},[]);return ready?<AgentLeadsDocs/>:<div className="subpage agent-leads-docs"><p className="eyebrow">AGENT</p><h1 className="agent-skeleton-title"/><p className="agent-skeleton-subtitle"/><div className="agent-leads-kpis">{[1,2,3,4].map(i=><div className="agent-leads-kpi agent-skeleton-card" key={i}><span/><strong/><small/></div>)}</div><div className="agent-leads-columns"><section className="agent-doc-panel agent-skeleton-panel">{[1,2,3].map(i=><i key={i}/>)}</section><section className="agent-doc-panel agent-skeleton-panel">{[1,2,3].map(i=><i key={i}/>)}</section></div></div>}

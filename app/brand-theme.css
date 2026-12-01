@@ -1,0 +1,153 @@
+/* AI We Connect brand palette — keep surfaces white and replace legacy blue accents. */
+:root {
+  --brand-primary: #f3152f;
+  --brand-primary-dark: #cf0d26;
+  --brand-secondary: #fb607c;
+  --brand-soft: #fff0f3;
+  --brand-line: #ffd5dd;
+  --blue: var(--brand-primary);
+}
+
+::selection { background: #ffd5dd; color: #7d071a; }
+
+:where(a, button, input, select, textarea):focus-visible {
+  outline-color: var(--brand-secondary) !important;
+}
+
+/* Primary actions shared by public, auth, agent, BPO and control-center screens. */
+:where(
+  .public-register, .auth-submit, .controller-submit, .start-call-btn,
+  .agent-primary, .admin-primary, .admin-submit, .bpo-login-btn,
+  .workflow-cta, .document-download, .script-delete-confirm
+) {
+  background: linear-gradient(115deg, var(--brand-primary), var(--brand-secondary)) !important;
+  border-color: var(--brand-primary) !important;
+  color: #fff !important;
+  box-shadow: 0 9px 22px rgba(243, 21, 47, .22) !important;
+}
+
+:where(
+  .public-eyebrow, .public-text-link, .auth-switch a, .auth-switch button,
+  .legal-link, .controller-login-card > p, .controller-login-card a,
+  .admin-label, .documents-empty svg
+) { color: var(--brand-primary) !important; }
+
+/* This link becomes a full CTA on mobile; keep its contrast action-like. */
+@media (max-width: 800px) {
+  .public-platform-section .platform-proof .public-text-link {
+    background: #202d49 !important;
+    color: #fff !important;
+  }
+}
+
+.settings-avatar-upload {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  padding: 9px 12px;
+  border: 1px solid #dfe3ed;
+  border-radius: 9px;
+  color: #34405e;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  cursor: pointer;
+}
+.settings-avatar-upload input { display: none; }
+
+:where(
+  .public-feature-grid span, .security-detail-card > span, .platform-proof > div > span,
+  .queue-badge, .document-type, .admin-nav button.active
+) {
+  background: var(--brand-soft) !important;
+  color: var(--brand-primary) !important;
+}
+
+:where(
+  .public-login:hover, .public-role-menu a:hover, .public-mobile-nav a:hover,
+  .custom-report-select-menu button:hover, .custom-report-select-menu button.selected
+) {
+  background: var(--brand-soft) !important;
+  color: var(--brand-primary) !important;
+}
+
+:where(.public-role-menu, .public-console, .public-feature-grid article, .security-detail-card):focus-within {
+  border-color: var(--brand-line) !important;
+}
+
+.public-header nav :where(a, button)::after,
+.bpo-progress i span,
+.console-wave i,
+.public-about-section::before,
+.public-footer::before {
+  background: linear-gradient(90deg, var(--brand-primary), var(--brand-secondary)) !important;
+}
+
+.public-scroll-top,
+.public-floating-dialer {
+  background: var(--brand-primary) !important;
+  border-color: var(--brand-primary) !important;
+  color: #fff !important;
+}
+
+.auth-aside,
+.controller-login {
+  background: linear-gradient(145deg, #fff 0%, #fff7f8 58%, #ffe8ed 100%) !important;
+}
+
+.auth-aside { color: #301019 !important; }
+.auth-aside::after {
+  border-color: rgba(243, 21, 47, .22) !important;
+  box-shadow: 0 0 0 42px rgba(243, 21, 47, .07), 0 0 0 84px rgba(251, 96, 124, .05) !important;
+}
+.auth-pitch p { color: var(--brand-primary) !important; }
+.auth-pitch h1 { color: #301019 !important; }
+.auth-pitch span { color: #765c64 !important; }
+.auth-dots i { background: var(--brand-primary) !important; }
+.auth-dots i + i { background: #bda8ae !important; }
+
+.controller-lock {
+  background: var(--brand-soft) !important;
+  color: var(--brand-primary) !important;
+}
+
+/* Replace legacy compact marks with the real AI We Connect icon. */
+.admin-brand > b,
+.admin-mobile-brand > b,
+.app-shell .sidebar.collapsed .brand-mark,
+.brand-mark {
+  background-color: transparent !important;
+  background-image: url("/icon.png") !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  background-size: contain !important;
+  color: transparent !important;
+}
+
+.admin-brand > b::after,
+.admin-mobile-brand > b::after,
+.brand-mark .brand-text::after {
+  content: "" !important;
+  background: none !important;
+}
+
+.brand-mark .brand-text {
+  visibility: hidden !important;
+}
+
+.auth-card input:focus,
+.auth-card select:focus,
+.controller-login-card input:focus {
+  border-color: var(--brand-secondary) !important;
+  box-shadow: 0 0 0 3px rgba(243, 21, 47, .11) !important;
+}
+
+/* Preserve the requested white canvas and cards. */
+body:has(.public-landing),
+.public-landing,
+.public-header,
+.auth-content,
+.auth-card,
+.controller-login-card {
+  background-color: #fff;
+}

@@ -1,0 +1,9 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+.auth-debug
+dist-scraper
+npm-debug.log*

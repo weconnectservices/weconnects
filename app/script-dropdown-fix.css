@@ -1,0 +1,22 @@
+.agent-multi > button > i {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  border-radius: 8px;
+  background: #f0f1f8;
+  color: transparent;
+  font-size: 0;
+}
+
+.agent-multi > button > i::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 10px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid #5965e9;
+  border-bottom: 2px solid #5965e9;
+  transform: rotate(45deg);
+}
