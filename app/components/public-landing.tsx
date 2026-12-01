@@ -55,7 +55,7 @@ export function PublicLanding() {
       <section className="public-hero">
         <div>
           <p className="public-eyebrow">VOICE OPERATIONS, ORGANISED</p>
-          <h1>Give every outbound call a capable AI voice.</h1>
+          <h1>AI Voice Agents That Answer Every Call - Inbound & Outbound, In 200 Languages</h1>
           <p className="public-lead">AI We Connect brings agent scripts, customer data, live calling, transcripts and follow-up intelligence into one secure operating workspace.</p>
           <div className="public-hero-actions">{authLoading ? <AuthActionsSkeleton area="hero" /> : agentLoggedIn ? <Link className="public-register" href="/agent">Go to Agent workspace <FiArrowRight /></Link> : <><Link className="public-register" href="/register">Create agent <FiArrowRight /></Link><Link className="public-text-link" href="/login">Login Agent</Link></>}</div>
           <div className="public-trust"><FiCheckCircle /> Built for structured outbound calling workflows</div>
